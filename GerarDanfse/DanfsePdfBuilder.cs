@@ -171,9 +171,9 @@ namespace GerarDanfse
                 return string.Join(" ou ", cands);                  // nenhuma: mostra as esperadas
             }
             string D(string? v) => string.IsNullOrEmpty(v) ? "-" : v!; // "-" em vazios, igual ao oficial
-            string Pc(string? v) => !string.IsNullOrEmpty(v) ? v + "%" : "";  // percentual (anexa "%")
+            string Pc(string? v) => !string.IsNullOrEmpty(v) ? v!.Replace('.', ',') + " %" : "";  // percentual pt-BR ("50,00 %")
             string Pcs(params string?[] vs) => string.Join(" / ",
-                vs.Where(v => !string.IsNullOrEmpty(v)).Select(v => v + "%")); // "% / %"
+                vs.Where(v => !string.IsNullOrEmpty(v)).Select(v => Pc(v))); // "50,00 % / 50,00 %"
             string Slash(params string?[] vs) => string.Join(" / ",
                 vs.Where(v => !string.IsNullOrEmpty(v)));           // concatena com " / "
             List<string> Wrap(string? s0, int max, int lines)
@@ -615,8 +615,13 @@ namespace GerarDanfse
             // ── Tributação IBS / CBS (v2.0, reforma) — grade 4 col × 4 linhas. Vazio nas
             //    notas atuais (v1.01 não tem IBSCBS). ──
             var ic = data.IbsCbs;
+            // Exclusões e Reduções da BC = valor do serviço − BC do IBS/CBS (ISSQN, PIS, COFINS,
+            // desconto incondicionado etc. excluídos da base).
+            string exclIbsCbs = "";
+            if (TemVal(data.Totais.VServ) && TemVal(ic.VBC))
+                exclIbsCbs = FmtMoeda(Math.Round(NumOr0(data.Totais.VServ) - NumOr0(ic.VBC), 2));
             Brk(4 * RH);
-            y = TituloRow(y, "TRIBUTAÇÃO IBS / CBS", new[]
+            y = TituloRow(y, "TRIBUTAÇÃO IBS/CBS", new[]
             {
                 C(0.25, "CST / cClassTrib", Slash(ic.Cst, ic.CClassTrib), new Opt { Raw = true, Tag = "gIBSCBS>CST + cClassTrib" }),
                 C(0.50, "Indicador de Operação / Código IBGE Incidência / Município Incidência / Sigla UF",
@@ -625,24 +630,24 @@ namespace GerarDanfse
             });
             y = Row(y, RH, new[]
             {
-                C(0.25, "Exclusões e Reduções da Base de Cálculo", "", new Opt { Raw = true, Tag = "(somatório)" }),
+                C(0.25, "Exclusões e Reduções da Base de Cálculo", exclIbsCbs, new Opt { Raw = true, Tag = "vServ - IBSCBS>valores>vBC" }),
                 C(0.25, "Base de Cálculo Após Exclusões e Reduções", FmtMoeda(ic.VBC), new Opt { Tag = "IBSCBS>valores>vBC" }),
                 C(0.25, "Red. Alíquota IBS / Red. Alíquota CBS", Pcs(ic.PRedAliqUF, ic.PRedAliqMun, ic.PRedAliqCBS), new Opt { Raw = true, Tag = "pRedAliqUF + pRedAliqMun + pRedAliqCBS" }),
-                C(0.25, "Alíquota – IBS UF / IBS Mun", Pcs(ic.PIBSUF, ic.PIBSMun), new Opt { Raw = true, Tag = "pIBSUF + pIBSMun" }),
+                C(0.25, "Alíquota - IBS UF / IBS Mun", Pcs(ic.PIBSUF, ic.PIBSMun), new Opt { Raw = true, Tag = "pIBSUF + pIBSMun" }),
             });
             y = Row(y, RH, new[]
             {
-                C(0.25, "Alíq. Efetiva Municipal – IBS", Pc(ic.PAliqEfetMun), new Opt { Raw = true, Tag = "pAliqEfetMun" }),
-                C(0.25, "Valor Apurado Municipal – IBS", FmtMoeda(ic.VIBSMun), new Opt { Tag = "gIBSMunTot>vIBSMun" }),
-                C(0.25, "Alíq. Efetiva Estadual – IBS", Pc(ic.PAliqEfetUF), new Opt { Raw = true, Tag = "pAliqEfetUF" }),
-                C(0.25, "Valor Apurado Estadual – IBS", FmtMoeda(ic.VIBSUF), new Opt { Tag = "gIBSUFTot>vIBSUF" }),
+                C(0.25, "Alíq. Efetiva Municipal - IBS", Pc(ic.PAliqEfetMun), new Opt { Raw = true, Tag = "pAliqEfetMun" }),
+                C(0.25, "Valor Apurado Municipal - IBS", FmtMoeda(ic.VIBSMun), new Opt { Tag = "gIBSMunTot>vIBSMun" }),
+                C(0.25, "Alíq. Efetiva Estadual - IBS", Pc(ic.PAliqEfetUF), new Opt { Raw = true, Tag = "pAliqEfetUF" }),
+                C(0.25, "Valor Apurado Estadual - IBS", FmtMoeda(ic.VIBSUF), new Opt { Tag = "gIBSUFTot>vIBSUF" }),
             });
             y = Row(y, RH, new[]
             {
-                C(0.25, "Valor Total Apurado – IBS", FmtMoeda(ic.VIBSTot), new Opt { Tag = "gIBS>vIBSTot" }),
+                C(0.25, "Valor Total Apurado - IBS", FmtMoeda(ic.VIBSTot), new Opt { Tag = "gIBS>vIBSTot" }),
                 C(0.25, "Alíquota - CBS", Pc(ic.PCBS), new Opt { Raw = true, Tag = "pCBS" }),
-                C(0.25, "Alíquota Efetiva – CBS", Pc(ic.PAliqEfetCBS), new Opt { Raw = true, Tag = "pAliqEfetCBS" }),
-                C(0.25, "Valor Total Apurado – CBS", FmtMoeda(ic.VCBS), new Opt { Tag = "gCBS>vCBS" }),
+                C(0.25, "Alíquota Efetiva - CBS", Pc(ic.PAliqEfetCBS), new Opt { Raw = true, Tag = "pAliqEfetCBS" }),
+                C(0.25, "Valor Total Apurado - CBS", FmtMoeda(ic.VCBS), new Opt { Tag = "gCBS>vCBS" }),
             });
 
             // ── Valor Total da NFS-e (v2.0): título embutido + IBS/CBS no total ──

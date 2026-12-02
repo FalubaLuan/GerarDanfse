@@ -55,6 +55,14 @@ namespace GerarDanfse
             return c != null ? c.Value.Trim() : "";
         }
 
+        // IBS/CBS: o emissor nacional grava alíquotas/reduções/vBC/localidade no IBSCBS da
+        // NFS-e (infNFSe/IBSCBS/valores) e CST/cClassTrib/cIndOp no IBSCBS da DPS — procura nos dois.
+        private static string IbsDeep(XElement? ibsNFSe, XElement? ibsDPS, string name)
+        {
+            var v = Deep(ibsNFSe, name);
+            return v != "" ? v : Deep(ibsDPS, name);
+        }
+
         // ───────────────────────── Parser ─────────────────────────
 
         /// <summary>
@@ -265,22 +273,22 @@ namespace GerarDanfse
                 // (valores/uf|mun|fed, totCIBS/gIBS|gCBS). Ausente nas notas v1.01 → tudo vazio.
                 IbsCbs = new IbsCbsInfo
                 {
-                    Cst = Deep(ibsCbsDPS, "CST"),
-                    CClassTrib = Deep(ibsCbsDPS, "cClassTrib"),
-                    CIndOp = Deep(ibsCbsDPS, "cIndOp"),
-                    CLocIncid = Deep(ibsCbsDPS, "cLocalidadeIncid"),
-                    XLocIncid = Deep(ibsCbsDPS, "xLocalidadeIncid"),
-                    UfIncid = MunUF(Deep(ibsCbsDPS, "cLocalidadeIncid")),
-                    VBC = Deep(ibsCbsDPS, "vBC"),
-                    PRedAliqUF = Deep(ibsCbsDPS, "pRedAliqUF"),
-                    PRedAliqMun = Deep(ibsCbsDPS, "pRedAliqMun"),
-                    PRedAliqCBS = Deep(ibsCbsDPS, "pRedAliqCBS"),
-                    PIBSUF = Deep(ibsCbsDPS, "pIBSUF"),
-                    PIBSMun = Deep(ibsCbsDPS, "pIBSMun"),
-                    PAliqEfetMun = Deep(ibsCbsDPS, "pAliqEfetMun"),
-                    PAliqEfetUF = Deep(ibsCbsDPS, "pAliqEfetUF"),
-                    PCBS = Deep(ibsCbsDPS, "pCBS"),
-                    PAliqEfetCBS = Deep(ibsCbsDPS, "pAliqEfetCBS"),
+                    Cst = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "CST"),
+                    CClassTrib = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "cClassTrib"),
+                    CIndOp = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "cIndOp"),
+                    CLocIncid = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "cLocalidadeIncid"),
+                    XLocIncid = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "xLocalidadeIncid"),
+                    UfIncid = MunUF(IbsDeep(ibsCbsNFSe, ibsCbsDPS, "cLocalidadeIncid")),
+                    VBC = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "vBC"),
+                    PRedAliqUF = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "pRedAliqUF"),
+                    PRedAliqMun = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "pRedAliqMun"),
+                    PRedAliqCBS = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "pRedAliqCBS"),
+                    PIBSUF = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "pIBSUF"),
+                    PIBSMun = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "pIBSMun"),
+                    PAliqEfetMun = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "pAliqEfetMun"),
+                    PAliqEfetUF = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "pAliqEfetUF"),
+                    PCBS = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "pCBS"),
+                    PAliqEfetCBS = IbsDeep(ibsCbsNFSe, ibsCbsDPS, "pAliqEfetCBS"),
                     VIBSMun = Deep(ibsCbsNFSe, "vIBSMun"),
                     VIBSUF = Deep(ibsCbsNFSe, "vIBSUF"),
                     VIBSTot = Deep(ibsCbsNFSe, "vIBSTot"),
