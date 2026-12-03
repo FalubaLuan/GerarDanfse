@@ -91,7 +91,8 @@ byte[] pdf = DanfseGenerator.Gerar(xml, deps);
 Para conferência, é possível informar divergências e pontos de atenção. Cada um vira uma
 listra horizontal com a mensagem, empilhada no espaço em branco do rodapé (acima do canhoto)
 da última página, e os campos informados recebem fundo e borda da mesma cor, com um selo
-(`D1`, `D2`… / `A1`, `A2`…) que liga o campo à listra. Mensagens longas quebram em até 3 linhas.
+(`D1`, `D2`… / `A1`, `A2`…) que liga o campo à listra. A listra começa com `DIVERGÊNCIA:` (vermelho)
+ou `ANALISAR:` (amarelo). Mensagens longas quebram em até 3 linhas.
 
 ```csharp
 var deps = new DanfseDeps

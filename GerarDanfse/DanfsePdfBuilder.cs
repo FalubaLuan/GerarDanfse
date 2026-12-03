@@ -840,7 +840,7 @@ namespace GerarDanfse
                 }
                 var listras = marcas.Select(m =>
                 {
-                    var tit = m.Div ? "DIVERGÊNCIA: " : "ATENÇÃO: ";
+                    var tit = m.Div ? "DIVERGÊNCIA: " : "ANALISAR: ";
                     var ls = WrapW(tit + m.Msg, 3);
                     return (M: m, Tit: tit, Ls: ls, H: ls.Count * lsLineH + 2 * lsPadV - 2);
                 }).ToList();
