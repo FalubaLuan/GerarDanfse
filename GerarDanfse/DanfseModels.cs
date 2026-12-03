@@ -248,7 +248,7 @@ namespace GerarDanfse
         /// NFS-e. Vazio = sem aba.
         /// </summary>
         public string RotuloMarcacoes { get; set; } =
-            "AUDITORIA GERADA PELO JAGUARDFE  ·  sem validade fiscal - não é informação do Portal Nacional da NFS-e";
+            "Auditoria gerada pelo JaguarDFe · Sem validade fiscal";
 
         private static byte[] GetAsset(string assetPath)
         {
