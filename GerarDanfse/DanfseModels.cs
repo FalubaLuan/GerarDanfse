@@ -1,4 +1,4 @@
-// Baixar NFSe - Geração do DANFSe (Documento Auxiliar da NFS-e) em PDF.
+﻿// Baixar NFSe - Geração do DANFSe (Documento Auxiliar da NFS-e) em PDF.
 // Porte C# do gerar_danfse.js — modelos de dados do parser.
 //
 // Estrutura: DanfseParser.ParseDanfse(xml) -> DanfseData; DanfsePdfBuilder.Build(data, deps)
@@ -242,6 +242,13 @@ namespace GerarDanfse
         /// destacados em amarelo, com selo A1, A2…
         /// </summary>
         public List<DanfseMarcacao> Atencoes { get; set; } = new List<DanfseMarcacao>();
+
+        /// <summary>
+        /// Texto da aba presa em cima das listras de divergências/atenções: deixa claro que a conferência não faz parte da
+        /// NFS-e. Vazio = sem aba.
+        /// </summary>
+        public string RotuloMarcacoes { get; set; } =
+            "AUDITORIA GERADA PELO JAGUARDFE  ·  sem validade fiscal - não é informação do Portal Nacional da NFS-e";
 
         private static byte[] GetAsset(string assetPath)
         {

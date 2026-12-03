@@ -1,4 +1,4 @@
-// Porte C# do gerar_danfse.js — layout do DANFSe v2.0 com PDFsharp + QRCoder.
+﻿// Porte C# do gerar_danfse.js — layout do DANFSe v2.0 com PDFsharp + QRCoder.
 //
 // Layout espelhado no DANFSe v1.0 oficial (portal nacional): títulos de Emitente/Tomador
 // "na 1ª célula", rótulos em negrito caixa-normal, "-" em campos vazios, Tributação
@@ -845,9 +845,19 @@ namespace GerarDanfse
                     return (M: m, Tit: tit, Ls: ls, H: ls.Count * lsLineH + 2 * lsPadV - 2);
                 }).ToList();
                 double total = listras.Sum(l => l.H) + (listras.Count - 1) * lsGap;
+                // Aba no canto superior esquerdo do grupo: avisa que a conferência não veio do Portal Nacional.
+                var rotulo = (deps.RotuloMarcacoes ?? "").Trim();
+                const double abaTxt = 6.5, abaH = 10, abaPadH = 5;
+                double abaTotal = rotulo.Length > 0 ? abaH : 0;
                 double yBase = Math.Max(yBottomLimit, mg + 48) + 2;   // acima do canhoto e do crédito
-                if (y - 6 - total < yBase) NovaPagina();
+                if (y - 6 - total - abaTotal < yBase) NovaPagina();
                 double yt = yBase + total;
+                if (rotulo.Length > 0)
+                {
+                    var abaW = Math.Min(W, TW(rotulo, abaTxt, true) + 2 * abaPadH);
+                    FillRect(L, yt + abaH, abaW, abaH, K70);
+                    T(ClipW(rotulo, abaTxt, true, W - 2 * abaPadH), L + abaPadH, yt + abaH - 7.2, abaTxt, true, XColors.White);
+                }
                 foreach (var l in listras)
                 {
                     var cor = l.M.Div ? DIV_COR : ATE_COR;

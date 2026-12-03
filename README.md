@@ -93,6 +93,8 @@ listra horizontal com a mensagem, empilhada no espaço em branco do rodapé (aci
 da última página, e os campos informados recebem fundo e borda da mesma cor, com um selo
 (`D1`, `D2`… / `A1`, `A2`…) que liga o campo à listra. A listra começa com `DIVERGÊNCIA:` (vermelho)
 ou `ANALISAR:` (amarelo). Mensagens longas quebram em até 3 linhas.
+Em cima do grupo de listras sai uma aba cinza com `DanfseDeps.RotuloMarcacoes` (por padrão, o aviso de que a
+auditoria foi gerada pelo JaguarDFe e não é informação do Portal Nacional); deixe vazio para não exibir a aba.
 
 ```csharp
 var deps = new DanfseDeps
