@@ -41,11 +41,18 @@ namespace GerarDanfse
             public bool Raw, Shaded, Hl, ValBold;
             public double? ValSize, LabSize;
             public string? Tag;
+            public DanfseCampo? Campo; // campo marcável (divergência/atenção)
         }
 
         private sealed class PTags
         {
             public string? Cnpj, Im, Fone, Nome, Mun, IbgeCep, End, Email;
+        }
+
+        // Marcação já resolvida para desenho: tipo (divergência/atenção), código (D1/A1) e texto.
+        private sealed class Marca
+        {
+            public bool Div; public string Cod = ""; public string Msg = "";
         }
 
         public static byte[] Build(DanfseData data, DanfseDeps deps)
@@ -105,6 +112,40 @@ namespace GerarDanfse
             const double LINE = 0.5;
             var penK = new XPen(K, LINE);
             var brushK = new XSolidBrush(K);
+
+            // ── Marcações (divergências em vermelho / atenções em amarelo) ──
+            var DIV_COR = XColor.FromArgb(217, 0, 0);      // borda/selo da divergência
+            var DIV_FUNDO = XColor.FromArgb(255, 214, 214); // fundo do campo divergente
+            var DIV_TXT = XColor.FromArgb(150, 0, 0);       // título na listra
+            var ATE_COR = XColor.FromArgb(230, 170, 0);     // borda/selo da atenção
+            var ATE_FUNDO = XColor.FromArgb(255, 241, 179); // fundo do campo em atenção
+            var ATE_TXT = XColor.FromArgb(120, 85, 0);      // título na listra
+            var marcas = new List<Marca>();
+            var marcasPorCampo = new Dictionary<DanfseCampo, List<Marca>>();
+            void AddMarcas(IEnumerable<DanfseMarcacao>? lst, bool div)
+            {
+                if (lst == null) return;
+                int n = 0;
+                foreach (var mc in lst)
+                {
+                    if (mc == null) continue;
+                    var mk = new Marca { Div = div, Cod = (div ? "D" : "A") + (++n), Msg = mc.Mensagem ?? "" };
+                    marcas.Add(mk);
+                    foreach (var cp in (mc.Campos ?? new List<DanfseCampo>()).Distinct())
+                    {
+                        if (!marcasPorCampo.TryGetValue(cp, out var l)) marcasPorCampo[cp] = l = new List<Marca>();
+                        l.Add(mk);
+                    }
+                }
+            }
+            AddMarcas(deps.Divergencias, true);
+            AddMarcas(deps.Atencoes, false);
+            List<Marca>? MarcasDe(IEnumerable<DanfseCampo?> campos)
+            {
+                var l = campos.Where(c => c.HasValue && marcasPorCampo.ContainsKey(c.Value))
+                              .SelectMany(c => marcasPorCampo[c!.Value]).Distinct().ToList();
+                return l.Count > 0 ? l : null;
+            }
 
             // Altura padrão da linha: 2 linhas (rótulo + valor). No modo auditoria sobe pra 3
             // linhas (rótulo + valor + tag em vermelho embaixo).
@@ -190,6 +231,33 @@ namespace GerarDanfse
                 return outL.Take(lines).ToList();
             }
 
+            // ── destaque de campo marcado: divergência prevalece sobre atenção ──
+            // Fundo colorido (ANTES do texto) …
+            void MarcaFundo(List<Marca>? ms, double x, double yTop, double w, double h)
+            {
+                if (ms == null) return;
+                FillRect(x, yTop, w, h, ms.Any(m => m.Div) ? DIV_FUNDO : ATE_FUNDO);
+            }
+            // … e borda + selo com os códigos (D1, A2…) no canto superior direito (DEPOIS do texto).
+            void MarcaFrente(List<Marca>? ms, double x, double yTop, double w, double h)
+            {
+                if (ms == null) return;
+                var cor = ms.Any(m => m.Div) ? DIV_COR : ATE_COR;
+                const double bw = 1.0;
+                gfx.DrawRectangle(new XPen(cor, bw), x + bw / 2, A4H - yTop + bw / 2, w - bw, h - bw);
+                // Selos da direita pra esquerda (divergências primeiro, mais à direita).
+                double sx = x + w - 1.5;
+                foreach (var m in ms.OrderByDescending(m => m.Div))
+                {
+                    const double fs = 5.5, sh = 7.5;
+                    double sw = TW(m.Cod, fs, true) + 4;
+                    sx -= sw;
+                    FillRect(sx, yTop - 1.5, sw, sh, m.Div ? DIV_COR : ATE_COR);
+                    T(m.Cod, sx + 2, yTop - 1.5 - sh + 2, fs, true, m.Div ? XColors.White : XColors.Black);
+                    sx -= 1;
+                }
+            }
+
             // ── helpers de células/linhas ──
             Cell C(double f, string l, string v, Opt? o = null) => new Cell { F = f, L = l, V = v, O = o ?? new Opt() };
 
@@ -214,6 +282,13 @@ namespace GerarDanfse
             {
                 if (opt.Shaded) Fill(x, yTop, w, h);           // só fundo; sem linhas
                 if (opt.Hl) Fill(x, yTop, w, h, GRAY_DESTAQUE);        // destaque amarelo (retenção)
+                var ms = MarcasDe(new[] { opt.Campo });
+                MarcaFundo(ms, x, yTop, w, h);
+                FieldTxt(x, yTop, w, h, lab, val, opt);
+                MarcaFrente(ms, x, yTop, w, h);
+            }
+            void FieldTxt(double x, double yTop, double w, double h, string lab, string? val, Opt opt)
+            {
                 if (!string.IsNullOrEmpty(lab))
                     T(Clip(lab, (int)Math.Floor(w / 2.85)), x + 2, yTop - 7, opt.LabSize ?? 6, true, K);
                 var vSize = opt.ValSize ?? 7;
@@ -259,7 +334,7 @@ namespace GerarDanfse
                 return yTop - h;
             }
             // Quadro de texto longo (rótulo + N linhas)
-            double Textbox(double yTop, string lab, string? val, int maxLines, int minLines, string? tag)
+            double Textbox(double yTop, string lab, string? val, int maxLines, int minLines, string? tag, DanfseCampo? campo = null)
             {
                 var showTag = audit && !string.IsNullOrEmpty(tag);
                 var ls = Wrap(val, 118, maxLines);
@@ -269,10 +344,13 @@ namespace GerarDanfse
                 // reserva a linha do topo pra ela (firstY 15.5) pra não sobrepor o valor.
                 var firstY = (!string.IsNullOrEmpty(lab) || showTag) ? 15.5 : 10.0;
                 var h = firstY + (n - 1) * lineH + 4;
+                var ms = MarcasDe(new[] { campo });
+                MarcaFundo(ms, L, yTop, W, h);
                 if (!string.IsNullOrEmpty(lab)) T(lab, L + 2, yTop - 7, 6, true, K);
                 if (showTag) T(FmtTag(tag), L + 2 + (!string.IsNullOrEmpty(lab) ? TW(lab, 6, true) + 6 : 0),
                                yTop - 7, 5, false, RED);
                 for (int i = 0; i < ls.Count; i++) T(ls[i], L + 2, yTop - firstY - i * lineH, 7, false, K);
+                MarcaFrente(ms, L, yTop, W, h);
                 return yTop - h;
             }
             // Quadro das Informações Complementares no modo AUDITORIA: UMA info por bloco — o
@@ -289,11 +367,14 @@ namespace GerarDanfse
                 }
                 if (rows.Count == 0) rows.Add(("", false, false));
                 var h = 10 + (rows.Count - 1) * lineH + 4;
+                var ms = MarcasDe(new DanfseCampo?[] { DanfseCampo.InformacoesComplementares });
+                MarcaFundo(ms, L, yTop, W, h);
                 for (int i = 0; i < rows.Count; i++)
                 {
                     if (rows[i].Hl) Fill(L, yTop - 3 - i * lineH, W, lineH, GRAY_DESTAQUE); // destaque (nota substituta)
                     T(rows[i].T, L + 2, yTop - 10 - i * lineH, rows[i].Red ? 5 : 7, false, rows[i].Red ? RED : K);
                 }
+                MarcaFrente(ms, L, yTop, W, h);
                 return yTop - h;
             }
             // Quadro das Infos no modo NORMAL: cada CAMPO numa LINHA própria; vazio é pulado;
@@ -305,22 +386,32 @@ namespace GerarDanfse
                 foreach (var it in items) if (it.Txt != "") foreach (var ln in Wrap(it.Txt, 118, 4)) lines.Add((ln, it.Hl));
                 if (lines.Count == 0) lines.Add(("", false));
                 var h = 10 + (lines.Count - 1) * lineH + 4;
+                var ms = MarcasDe(new DanfseCampo?[] { DanfseCampo.InformacoesComplementares });
+                MarcaFundo(ms, L, yTop, W, h);
                 for (int i = 0; i < lines.Count; i++)
                 {
                     if (lines[i].Hl) Fill(L, yTop - 3 - i * lineH, W, lineH, GRAY_DESTAQUE); // destaque (nota substituta)
                     T(lines[i].T, L + 2, yTop - 10 - i * lineH, 7, false, K);
                 }
+                MarcaFrente(ms, L, yTop, W, h);
                 return yTop - h;
             }
             // Linha centralizada (ex.: "INTERMEDIÁRIO ... NÃO IDENTIFICADO")
-            double LinhaCentral(double yTop, string text, double? h0 = null)
+            // campos: os campos do bloco suprimido — se algum estiver marcado, a linha recebe o destaque.
+            double LinhaCentral(double yTop, string text, IEnumerable<DanfseCampo>? campos = null, double? h0 = null)
             {
                 var h = h0 ?? Cm(0.42);
+                var ms = campos == null ? null : MarcasDe(campos.Select(c => (DanfseCampo?)c));
+                MarcaFundo(ms, L, yTop, W, h);
                 Sep(yTop);
                 var tw = TW(text, 7, bold: true);
                 T(text, L + (W - tw) / 2, yTop - h + (h - 7) / 2 + 1, 7, true, K);
+                MarcaFrente(ms, L, yTop, W, h);
                 return yTop - h;
             }
+
+            IEnumerable<DanfseCampo> CamposFaixa(int de, int ate) =>
+                Enumerable.Range(de, ate - de + 1).Select(i => (DanfseCampo)i);
 
             // ── Quebra de página entre GRUPOS (nunca no meio de um) ──
             double canhotoReserva = audit ? 0 : Cm(1.0) + Cm(0.3); // altura do canhoto + folga (só no normal)
@@ -337,27 +428,28 @@ namespace GerarDanfse
             //   na 1ª célula + CNPJ/Indicador Municipal/Telefone; depois Nome | Município/UF |
             //   Código IBGE/CEP; depois *Endereço | E-mail. tags = origem de cada campo p/ a
             //   auditoria. Destinatário (semIM) não tem Indicador Municipal → célula vazia. —
-            double BlocoPessoaV2(double yTop, string titulo, Pessoa p, PTags tags, bool semIM = false)
+            double BlocoPessoaV2(double yTop, string titulo, Pessoa p, PTags tags, int cBase, bool semIM = false)
             {
+                DanfseCampo Pc_(int off) => (DanfseCampo)(cBase + off);
                 var ibge = Slash(p.CMun, FmtCep(p.Cep));
                 yTop = TituloRow(yTop, titulo, new[]
                 {
-                    C(0.25, "CNPJ / CPF / NIF", FmtDoc(p.CnpjCpf), new Opt { Tag = tags.Cnpj }),
+                    C(0.25, "CNPJ / CPF / NIF", FmtDoc(p.CnpjCpf), new Opt { Campo = Pc_(0), Tag = tags.Cnpj }),
                     semIM
                         ? C(0.25, "", "", new Opt { Raw = true })
-                        : C(0.25, "Indicador Municipal (Inscrição)", p.Im, new Opt { Tag = tags.Im }),
-                    C(0.25, "Telefone", FmtFone(p.Fone), new Opt { Tag = tags.Fone }),
+                        : C(0.25, "Indicador Municipal (Inscrição)", p.Im, new Opt { Campo = Pc_(1), Tag = tags.Im }),
+                    C(0.25, "Telefone", FmtFone(p.Fone), new Opt { Campo = Pc_(2), Tag = tags.Fone }),
                 });
                 yTop = Row(yTop, RH, new[]
                 {
-                    C(0.50, "Nome / Nome Empresarial", p.Nome, new Opt { Tag = tags.Nome }),
-                    C(0.25, "Município / Sigla UF", p.MunicipioUF, new Opt { Raw = true, Tag = tags.Mun }),
-                    C(0.25, "Código IBGE / CEP", ibge, new Opt { Raw = true, Tag = tags.IbgeCep }),
+                    C(0.50, "Nome / Nome Empresarial", p.Nome, new Opt { Campo = Pc_(3), Tag = tags.Nome }),
+                    C(0.25, "Município / Sigla UF", p.MunicipioUF, new Opt { Campo = Pc_(4), Raw = true, Tag = tags.Mun }),
+                    C(0.25, "Código IBGE / CEP", ibge, new Opt { Campo = Pc_(5), Raw = true, Tag = tags.IbgeCep }),
                 });
                 yTop = Row(yTop, RH, new[]
                 {
-                    C(0.75, "Endereço", p.Endereco, new Opt { Tag = tags.End }),
-                    C(0.25, "E-mail", p.Email, new Opt { Tag = tags.Email }),
+                    C(0.75, "Endereço", p.Endereco, new Opt { Campo = Pc_(6), Tag = tags.End }),
+                    C(0.25, "E-mail", p.Email, new Opt { Campo = Pc_(7), Tag = tags.Email }),
                 });
                 return yTop;
             }
@@ -455,22 +547,22 @@ namespace GerarDanfse
             // ── Chave de acesso ──
             y = Row(y, RH, new[]
             {
-                C(1, "CHAVE DE ACESSO DA NFS-e", data.Chave, new Opt { ValSize = 7, Raw = true, Tag = "infNFSe@Id" }),
+                C(1, "CHAVE DE ACESSO DA NFS-e", data.Chave, new Opt { Campo = DanfseCampo.ChaveAcesso, ValSize = 7, Raw = true, Tag = "infNFSe@Id" }),
             }, L, qrColX - L);
 
             // ── Dados da NFS-e — na MESMA grade de 4 colunas do resto do documento; 3 campos
             //    ocupam col 1-3; a col 4 é a área do QR. ──
             y = Row(y, RH, new[]
             {
-                C(0.25, "NÚMERO DA NFS-e", data.NNFSe, new Opt { Tag = "infNFSe>nNFSe" }),
-                C(0.25, "COMPETÊNCIA DA NFS-e", FmtData(data.Competencia), new Opt { Tag = "infDPS>dCompet" }),
-                C(0.25, "DATA E HORA DA EMISSÃO DA NFS-e", FmtDataHora(data.DhEmiNFSe), new Opt { Tag = "infNFSe>dhProc" }),
+                C(0.25, "NÚMERO DA NFS-e", data.NNFSe, new Opt { Campo = DanfseCampo.NumeroNfse, Tag = "infNFSe>nNFSe" }),
+                C(0.25, "COMPETÊNCIA DA NFS-e", FmtData(data.Competencia), new Opt { Campo = DanfseCampo.CompetenciaNfse, Tag = "infDPS>dCompet" }),
+                C(0.25, "DATA E HORA DA EMISSÃO DA NFS-e", FmtDataHora(data.DhEmiNFSe), new Opt { Campo = DanfseCampo.DataHoraEmissaoNfse, Tag = "infNFSe>dhProc" }),
             });
             y = Row(y, RH, new[]
             {
-                C(0.25, "NÚMERO DA DPS", data.NDPS, new Opt { Tag = "infDPS>nDPS" }),
-                C(0.25, "SÉRIE DA DPS", data.SerieDPS, new Opt { Tag = "infDPS>serie" }),
-                C(0.25, "DATA E HORA DA EMISSÃO DA DPS", FmtDataHora(data.DhEmiDPS), new Opt { Tag = "infDPS>dhEmi" }),
+                C(0.25, "NÚMERO DA DPS", data.NDPS, new Opt { Campo = DanfseCampo.NumeroDps, Tag = "infDPS>nDPS" }),
+                C(0.25, "SÉRIE DA DPS", data.SerieDPS, new Opt { Campo = DanfseCampo.SerieDps, Tag = "infDPS>serie" }),
+                C(0.25, "DATA E HORA DA EMISSÃO DA DPS", FmtDataHora(data.DhEmiDPS), new Opt { Campo = DanfseCampo.DataHoraEmissaoDps, Tag = "infDPS>dhEmi" }),
             });
 
             // ── Emitente (v2.0): EMITENTE DA NFS-e (+Situação/Finalidade) → PRESTADOR → … ──
@@ -478,13 +570,13 @@ namespace GerarDanfse
             // NÃO leva separador: faz parte do grupo DE CIMA (chave/dados).
             y = Row(y, RH, new[]
             {
-                C(0.25, "EMITENTE DA NFS-e", TpEmitLabel(data.TpEmit), new Opt { Shaded = true, Raw = true, LabSize = 7, Tag = "infDPS>tpEmit" }),
-                C(0.25, "SITUAÇÃO DA NFS-e", data.Situacao, new Opt { Raw = true, Tag = "infNFSe>cStat" }),
-                C(0.25, "FINALIDADE", data.Finalidade, new Opt { Raw = true, Tag = "infDPS>finNFSe" }),
+                C(0.25, "EMITENTE DA NFS-e", TpEmitLabel(data.TpEmit), new Opt { Campo = DanfseCampo.EmitenteNfse, Shaded = true, Raw = true, LabSize = 7, Tag = "infDPS>tpEmit" }),
+                C(0.25, "SITUAÇÃO DA NFS-e", data.Situacao, new Opt { Campo = DanfseCampo.SituacaoNfse, Raw = true, Tag = "infNFSe>cStat" }),
+                C(0.25, "FINALIDADE", data.Finalidade, new Opt { Campo = DanfseCampo.Finalidade, Raw = true, Tag = "infDPS>finNFSe" }),
                 C(0.25, "", "", new Opt { Raw = true }),
             });
             // PRESTADOR/FORNECEDOR — grupo próprio (linha acima, separando da linha EMITENTE).
-            y = BlocoPessoaV2(y, "PRESTADOR / FORNECEDOR", data.Prest, new PTags
+            y = BlocoPessoaV2(y, "PRESTADOR / FORNECEDOR", data.Prest, cBase: 100, tags: new PTags
             {
                 Cnpj = "emit>CNPJ|CPF|NIF", Im = "emit>IM", Fone = "emit>fone", Nome = "emit>xNome",
                 Mun = "enderNac>cMun", IbgeCep = "enderNac>cMun + CEP",
@@ -492,8 +584,8 @@ namespace GerarDanfse
             });
             y = Row(y, RH, new[]
             {
-                C(0.50, "Simples Nacional na Data de Competência", data.Prest.Simples, new Opt { Raw = true, Tag = "regTrib>opSimpNac" }),
-                C(0.50, "Regime de Apuração Tributária pelo SN", RegApLabel(data.Prest.RegApSN), new Opt { Raw = true, Tag = "regTrib>regApTribSN" }),
+                C(0.50, "Simples Nacional na Data de Competência", data.Prest.Simples, new Opt { Campo = DanfseCampo.PrestadorSimplesNacional, Raw = true, Tag = "regTrib>opSimpNac" }),
+                C(0.50, "Regime de Apuração Tributária pelo SN", RegApLabel(data.Prest.RegApSN), new Opt { Campo = DanfseCampo.PrestadorRegimeApuracaoSN, Raw = true, Tag = "regTrib>regApTribSN" }),
             });
 
             // ── Tomador / Destinatário / Intermediário (v2.0) ──
@@ -503,39 +595,39 @@ namespace GerarDanfse
             bool expToma = temToma || audit;
             Brk(expToma ? 3 * RH : Cm(0.42));
             if (expToma)
-                y = BlocoPessoaV2(y, "TOMADOR / ADQUIRENTE", data.Toma ?? new Pessoa(), new PTags
+                y = BlocoPessoaV2(y, "TOMADOR / ADQUIRENTE", data.Toma ?? new Pessoa(), cBase: 200, tags: new PTags
                 {
                     Cnpj = "toma>CNPJ|CPF|NIF", Im = "toma>IM", Fone = "toma>fone", Nome = "toma>xNome",
                     Mun = "endNac>cMun", IbgeCep = "endNac>cMun + CEP",
                     End = "end>xLgr + nro + xCpl + xBairro", Email = "toma>email",
                 });
-            else y = LinhaCentral(y, "TOMADOR / ADQUIRENTE NÃO IDENTIFICADO NA NFS-e");
+            else y = LinhaCentral(y, "TOMADOR / ADQUIRENTE NÃO IDENTIFICADO NA NFS-e", CamposFaixa(200, 207));
 
             // ── Destinatário da Operação (v2.0, de IBSCBS/dest) — SEM Indicador Municipal ──
             bool temDest = data.Dest != null && (data.Dest.CnpjCpf != "" || data.Dest.Nome != "");
             bool expDest = temDest || audit;
             Brk(expDest ? 3 * RH : Cm(0.42));
             if (expDest)
-                y = BlocoPessoaV2(y, "DESTINATÁRIO DA OPERAÇÃO", data.Dest ?? new Pessoa(), new PTags
+                y = BlocoPessoaV2(y, "DESTINATÁRIO DA OPERAÇÃO", data.Dest ?? new Pessoa(), cBase: 300, tags: new PTags
                 {
                     Cnpj = "dest>CNPJ|CPF|NIF", Fone = "dest>fone", Nome = "dest>xNome",
                     Mun = "endNac>cMun", IbgeCep = "endNac>cMun + CEP",
                     End = "end>xLgr + nro + xCpl + xBairro", Email = "dest>email",
                 }, semIM: true);
-            else y = LinhaCentral(y, "DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e");
+            else y = LinhaCentral(y, "DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e", CamposFaixa(300, 307));
 
             // ── Intermediário da Operação (v2.0, de infDPS/interm) ──
             bool temInterm = data.Interm != null && (data.Interm.CnpjCpf != "" || data.Interm.Nome != "");
             bool expInterm = temInterm || audit;
             Brk(expInterm ? 3 * RH : Cm(0.42));
             if (expInterm)
-                y = BlocoPessoaV2(y, "INTERMEDIÁRIO DA OPERAÇÃO", data.Interm ?? new Pessoa(), new PTags
+                y = BlocoPessoaV2(y, "INTERMEDIÁRIO DA OPERAÇÃO", data.Interm ?? new Pessoa(), cBase: 400, tags: new PTags
                 {
                     Cnpj = "interm>CNPJ|CPF|NIF", Im = "interm>IM", Fone = "interm>fone", Nome = "interm>xNome",
                     Mun = "endNac>cMun", IbgeCep = "endNac>cMun + CEP",
                     End = "end>xLgr + nro + xCpl + xBairro", Email = "interm>email",
                 });
-            else y = LinhaCentral(y, "INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e");
+            else y = LinhaCentral(y, "INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e", CamposFaixa(400, 407));
 
             // ── Serviço Prestado (v2.0): título embutido + 3 campos; depois Descrição do
             //    Código (SEM título; municipal se houver, senão nacional) e Descrição do Serviço. ──
@@ -545,15 +637,15 @@ namespace GerarDanfse
             {
                 C(0.25, "Código de Tributação Nacional / Municipal",
                     Slash(FmtCTribNac(data.Serv.CTribNac), data.Serv.CTribMun),
-                    new Opt { Raw = true, Tag = "cServ>cTribNac + cTribMun" }),
-                C(0.25, "Código da NBS", FmtNBS(data.Serv.CNBS), new Opt { Tag = "cServ>cNBS" }),
+                    new Opt { Campo = DanfseCampo.CodigoTributacao, Raw = true, Tag = "cServ>cTribNac + cTribMun" }),
+                C(0.25, "Código da NBS", FmtNBS(data.Serv.CNBS), new Opt { Campo = DanfseCampo.CodigoNbs, Tag = "cServ>cNBS" }),
                 C(0.25, "Local da Prestação / Sigla UF / País",
                     Slash(data.Serv.LocalPrest, data.Serv.UfLocPrest, data.Serv.PaisPrest),
-                    new Opt { Raw = true, Tag = "infNFSe>xLocPrestacao + locPrest>cPaisPrestacao" }),
+                    new Opt { Campo = DanfseCampo.LocalPrestacao, Raw = true, Tag = "infNFSe>xLocPrestacao + locPrest>cPaisPrestacao" }),
             });
             // Descrição do Código de Tributação Nacional/Municipal — SEM rótulo no DANFSe.
-            y = Textbox(y, "", descCod, 2, 1, "cServ>xTribMun ou infNFSe>xTribNac");
-            y = Textbox(y, "Descrição do Serviço", data.Serv.XDescServ, 4, 1, "cServ>xDescServ");
+            y = Textbox(y, "", descCod, 2, 1, "cServ>xTribMun ou infNFSe>xTribNac", DanfseCampo.DescricaoCodigoTributacao);
+            y = Textbox(y, "Descrição do Serviço", data.Serv.XDescServ, 4, 1, "cServ>xDescServ", DanfseCampo.DescricaoServico);
 
             // ── Tributação Municipal (ISSQN) v2.0 — grade 4×4. Norma 2.3.1: operação NÃO
             //    SUJEITA ao ISSQN (Imunidade/Exportação/Não Incidência/Imune) suprime pra UMA
@@ -567,48 +659,48 @@ namespace GerarDanfse
             {
                 y = TituloRow(y, "TRIBUTAÇÃO MUNICIPAL (ISSQN)", new[]
                 {
-                    C(0.25, "Tipo de Tributação do ISSQN", TipoTribLabel(data.Issqn.TipoTrib), new Opt { Raw = true, Tag = "tribMun>tribISSQN" }),
+                    C(0.25, "Tipo de Tributação do ISSQN", TipoTribLabel(data.Issqn.TipoTrib), new Opt { Campo = DanfseCampo.TipoTributacaoIssqn, Raw = true, Tag = "tribMun>tribISSQN" }),
                     C(0.50, "Município / Sigla UF / País de Incidência do ISSQN",
                         Slash(data.Issqn.MunicipioIncid, data.Issqn.UfIncid, data.Issqn.PaisResult),
-                        new Opt { Raw = true, Tag = "infNFSe>xLocIncid + tribMun>cPaisResult" }),
+                        new Opt { Campo = DanfseCampo.MunicipioIncidenciaIssqn, Raw = true, Tag = "infNFSe>xLocIncid + tribMun>cPaisResult" }),
                 });
                 y = Row(y, RH, new[]
                 {
-                    C(0.25, "Regime Especial de Tributação do ISSQN", RegEspLabel(data.Issqn.RegimeEsp), new Opt { Raw = true, Tag = "tribMun>tpRegEsp|regTrib>regEspTrib" }),
-                    C(0.25, "Tipo de Imunidade do ISSQN", data.Issqn.TipoImunidade, new Opt { Tag = "tribMun>tpImunidade" }),
-                    C(0.25, "Suspensão da Exigibilidade do ISSQN", SuspLabel(data.Issqn.Suspensao), new Opt { Tag = "tribMun>tpSusp" }),
-                    C(0.25, "Número Processo Suspensão", data.Issqn.NProcSusp, new Opt { Tag = "tribMun>nProcesso" }),
+                    C(0.25, "Regime Especial de Tributação do ISSQN", RegEspLabel(data.Issqn.RegimeEsp), new Opt { Campo = DanfseCampo.RegimeEspecialIssqn, Raw = true, Tag = "tribMun>tpRegEsp|regTrib>regEspTrib" }),
+                    C(0.25, "Tipo de Imunidade do ISSQN", data.Issqn.TipoImunidade, new Opt { Campo = DanfseCampo.TipoImunidadeIssqn, Tag = "tribMun>tpImunidade" }),
+                    C(0.25, "Suspensão da Exigibilidade do ISSQN", SuspLabel(data.Issqn.Suspensao), new Opt { Campo = DanfseCampo.SuspensaoIssqn, Tag = "tribMun>tpSusp" }),
+                    C(0.25, "Número Processo Suspensão", data.Issqn.NProcSusp, new Opt { Campo = DanfseCampo.NumeroProcessoSuspensao, Tag = "tribMun>nProcesso" }),
                 });
                 y = Row(y, RH, new[]
                 {
-                    C(0.25, "Benefício Municipal", data.Issqn.BeneficioMun, new Opt { Tag = "tribMun>tpBM|cBenef" }),
-                    C(0.25, "Cálculo do BM", data.Issqn.CalcBM, new Opt { Tag = "tribMun>vCalcBM|vRedBCBM" }),
-                    C(0.25, "Total Deduções/Reduções", FmtMoeda(data.Issqn.Deducoes), new Opt { Tag = "valores>vDR|vDedRed" }),
-                    C(0.25, "Desconto Incondicionado", FmtMoeda(data.Issqn.DescIncond), new Opt { Tag = "valores>vDescIncond" }),
+                    C(0.25, "Benefício Municipal", data.Issqn.BeneficioMun, new Opt { Campo = DanfseCampo.BeneficioMunicipal, Tag = "tribMun>tpBM|cBenef" }),
+                    C(0.25, "Cálculo do BM", data.Issqn.CalcBM, new Opt { Campo = DanfseCampo.CalculoBeneficioMunicipal, Tag = "tribMun>vCalcBM|vRedBCBM" }),
+                    C(0.25, "Total Deduções/Reduções", FmtMoeda(data.Issqn.Deducoes), new Opt { Campo = DanfseCampo.TotalDeducoesReducoes, Tag = "valores>vDR|vDedRed" }),
+                    C(0.25, "Desconto Incondicionado", FmtMoeda(data.Issqn.DescIncond), new Opt { Campo = DanfseCampo.DescontoIncondicionadoIssqn, Tag = "valores>vDescIncond" }),
                 });
                 y = Row(y, RH, new[]
                 {
-                    C(0.25, "BC ISSQN", FmtMoeda(data.Issqn.Bc), new Opt { Tag = "valores>vBC" }),
-                    C(0.25, "Alíquota Aplicada", data.Issqn.Aliq != "" ? data.Issqn.Aliq + "%" : "", new Opt { Tag = "valores>pAliqAplic" }),
-                    C(0.25, "Retenção do ISSQN", RetISSLabel(data.Issqn.Retencao), new Opt { Tag = "tribMun>tpRetISSQN", Hl = hlRet && issRetido }),
-                    C(0.25, "ISSQN Apurado", FmtMoeda(data.Issqn.Apurado), new Opt { Tag = "valores>vISSQN", Hl = hlRet && issRetido }),
+                    C(0.25, "BC ISSQN", FmtMoeda(data.Issqn.Bc), new Opt { Campo = DanfseCampo.BaseCalculoIssqn, Tag = "valores>vBC" }),
+                    C(0.25, "Alíquota Aplicada", data.Issqn.Aliq != "" ? data.Issqn.Aliq + "%" : "", new Opt { Campo = DanfseCampo.AliquotaIssqn, Tag = "valores>pAliqAplic" }),
+                    C(0.25, "Retenção do ISSQN", RetISSLabel(data.Issqn.Retencao), new Opt { Campo = DanfseCampo.RetencaoIssqn, Tag = "tribMun>tpRetISSQN", Hl = hlRet && issRetido }),
+                    C(0.25, "ISSQN Apurado", FmtMoeda(data.Issqn.Apurado), new Opt { Campo = DanfseCampo.IssqnApurado, Tag = "valores>vISSQN", Hl = hlRet && issRetido }),
                 });
             }
-            else y = LinhaCentral(y, "TRIBUTAÇÃO MUNICIPAL (ISSQN) - OPERAÇÃO NÃO SUJEITA AO ISSQN");
+            else y = LinhaCentral(y, "TRIBUTAÇÃO MUNICIPAL (ISSQN) - OPERAÇÃO NÃO SUJEITA AO ISSQN", CamposFaixa(600, 613));
 
             // ── Tributação Federal (Exceto CBS) — título na 1ª célula + grade 4 colunas ──
             Brk(2 * RH);
             y = TituloRow(y, "TRIBUTAÇÃO FEDERAL (EXCETO CBS)", new[]
             {
-                C(0.25, "IRRF", FmtMoeda(data.Federal.Irrf), new Opt { Tag = "valores>vRetIRRF", Hl = hlRet && TemVal(data.Federal.Irrf) }),
-                C(0.25, "Contribuição Previdenciária - Retida", FmtMoeda(data.Federal.Cp), new Opt { Tag = "valores>vRetCP", Hl = hlRet && TemVal(data.Federal.Cp) }),
-                C(0.25, "Contribuições Sociais - Retidas", FmtMoeda(data.Federal.Csll), new Opt { Tag = "valores>vRetCSLL", Hl = hlRet && TemVal(data.Federal.Csll) }),
+                C(0.25, "IRRF", FmtMoeda(data.Federal.Irrf), new Opt { Campo = DanfseCampo.Irrf, Tag = "valores>vRetIRRF", Hl = hlRet && TemVal(data.Federal.Irrf) }),
+                C(0.25, "Contribuição Previdenciária - Retida", FmtMoeda(data.Federal.Cp), new Opt { Campo = DanfseCampo.ContribuicaoPrevidenciariaRetida, Tag = "valores>vRetCP", Hl = hlRet && TemVal(data.Federal.Cp) }),
+                C(0.25, "Contribuições Sociais - Retidas", FmtMoeda(data.Federal.Csll), new Opt { Campo = DanfseCampo.ContribuicoesSociaisRetidas, Tag = "valores>vRetCSLL", Hl = hlRet && TemVal(data.Federal.Csll) }),
             });
             y = Row(y, RH, new[]
             {
-                C(0.25, "PIS - Débito Apuração Própria", FmtMoeda(data.Federal.Pis), new Opt { Tag = "vPis" }),
-                C(0.25, "COFINS - Débito Apuração Própria", FmtMoeda(data.Federal.Cofins), new Opt { Tag = "vCofins" }),
-                C(0.25, "Descrição Contrib. Sociais - Retidas", RetPisCofinsLabel(data.Federal.TpRetPisCofins), new Opt { Tag = "piscofins>tpRetPisCofins", Hl = hlRet && pisCofRetido }),
+                C(0.25, "PIS - Débito Apuração Própria", FmtMoeda(data.Federal.Pis), new Opt { Campo = DanfseCampo.Pis, Tag = "vPis" }),
+                C(0.25, "COFINS - Débito Apuração Própria", FmtMoeda(data.Federal.Cofins), new Opt { Campo = DanfseCampo.Cofins, Tag = "vCofins" }),
+                C(0.25, "Descrição Contrib. Sociais - Retidas", RetPisCofinsLabel(data.Federal.TpRetPisCofins), new Opt { Campo = DanfseCampo.DescricaoContribSociaisRetidas, Tag = "piscofins>tpRetPisCofins", Hl = hlRet && pisCofRetido }),
                 C(0.25, "", "", new Opt { Raw = true }),
             });
 
@@ -623,31 +715,31 @@ namespace GerarDanfse
             Brk(4 * RH);
             y = TituloRow(y, "TRIBUTAÇÃO IBS/CBS", new[]
             {
-                C(0.25, "CST / cClassTrib", Slash(ic.Cst, ic.CClassTrib), new Opt { Raw = true, Tag = "gIBSCBS>CST + cClassTrib" }),
+                C(0.25, "CST / cClassTrib", Slash(ic.Cst, ic.CClassTrib), new Opt { Campo = DanfseCampo.CstClassTrib, Raw = true, Tag = "gIBSCBS>CST + cClassTrib" }),
                 C(0.50, "Indicador de Operação / Código IBGE Incidência / Município Incidência / Sigla UF",
                     Slash(ic.CIndOp, ic.CLocIncid, ic.XLocIncid, ic.UfIncid),
-                    new Opt { Raw = true, Tag = "IBSCBS>cIndOp + cLocalidadeIncid + xLocalidadeIncid" }),
+                    new Opt { Campo = DanfseCampo.IndicadorOperacaoIbsCbs, Raw = true, Tag = "IBSCBS>cIndOp + cLocalidadeIncid + xLocalidadeIncid" }),
             });
             y = Row(y, RH, new[]
             {
-                C(0.25, "Exclusões e Reduções da Base de Cálculo", exclIbsCbs, new Opt { Raw = true, Tag = "vServ - IBSCBS>valores>vBC" }),
-                C(0.25, "Base de Cálculo Após Exclusões e Reduções", FmtMoeda(ic.VBC), new Opt { Tag = "IBSCBS>valores>vBC" }),
-                C(0.25, "Red. Alíquota IBS / Red. Alíquota CBS", Pcs(ic.PRedAliqUF, ic.PRedAliqMun, ic.PRedAliqCBS), new Opt { Raw = true, Tag = "pRedAliqUF + pRedAliqMun + pRedAliqCBS" }),
-                C(0.25, "Alíquota - IBS UF / IBS Mun", Pcs(ic.PIBSUF, ic.PIBSMun), new Opt { Raw = true, Tag = "pIBSUF + pIBSMun" }),
+                C(0.25, "Exclusões e Reduções da Base de Cálculo", exclIbsCbs, new Opt { Campo = DanfseCampo.ExclusoesReducoesBcIbsCbs, Raw = true, Tag = "vServ - IBSCBS>valores>vBC" }),
+                C(0.25, "Base de Cálculo Após Exclusões e Reduções", FmtMoeda(ic.VBC), new Opt { Campo = DanfseCampo.BaseCalculoIbsCbs, Tag = "IBSCBS>valores>vBC" }),
+                C(0.25, "Red. Alíquota IBS / Red. Alíquota CBS", Pcs(ic.PRedAliqUF, ic.PRedAliqMun, ic.PRedAliqCBS), new Opt { Campo = DanfseCampo.ReducaoAliquotaIbsCbs, Raw = true, Tag = "pRedAliqUF + pRedAliqMun + pRedAliqCBS" }),
+                C(0.25, "Alíquota - IBS UF / IBS Mun", Pcs(ic.PIBSUF, ic.PIBSMun), new Opt { Campo = DanfseCampo.AliquotaIbs, Raw = true, Tag = "pIBSUF + pIBSMun" }),
             });
             y = Row(y, RH, new[]
             {
-                C(0.25, "Alíq. Efetiva Municipal - IBS", Pc(ic.PAliqEfetMun), new Opt { Raw = true, Tag = "pAliqEfetMun" }),
-                C(0.25, "Valor Apurado Municipal - IBS", FmtMoeda(ic.VIBSMun), new Opt { Tag = "gIBSMunTot>vIBSMun" }),
-                C(0.25, "Alíq. Efetiva Estadual - IBS", Pc(ic.PAliqEfetUF), new Opt { Raw = true, Tag = "pAliqEfetUF" }),
-                C(0.25, "Valor Apurado Estadual - IBS", FmtMoeda(ic.VIBSUF), new Opt { Tag = "gIBSUFTot>vIBSUF" }),
+                C(0.25, "Alíq. Efetiva Municipal - IBS", Pc(ic.PAliqEfetMun), new Opt { Campo = DanfseCampo.AliquotaEfetivaMunicipalIbs, Raw = true, Tag = "pAliqEfetMun" }),
+                C(0.25, "Valor Apurado Municipal - IBS", FmtMoeda(ic.VIBSMun), new Opt { Campo = DanfseCampo.ValorMunicipalIbs, Tag = "gIBSMunTot>vIBSMun" }),
+                C(0.25, "Alíq. Efetiva Estadual - IBS", Pc(ic.PAliqEfetUF), new Opt { Campo = DanfseCampo.AliquotaEfetivaEstadualIbs, Raw = true, Tag = "pAliqEfetUF" }),
+                C(0.25, "Valor Apurado Estadual - IBS", FmtMoeda(ic.VIBSUF), new Opt { Campo = DanfseCampo.ValorEstadualIbs, Tag = "gIBSUFTot>vIBSUF" }),
             });
             y = Row(y, RH, new[]
             {
-                C(0.25, "Valor Total Apurado - IBS", FmtMoeda(ic.VIBSTot), new Opt { Tag = "gIBS>vIBSTot" }),
-                C(0.25, "Alíquota - CBS", Pc(ic.PCBS), new Opt { Raw = true, Tag = "pCBS" }),
-                C(0.25, "Alíquota Efetiva - CBS", Pc(ic.PAliqEfetCBS), new Opt { Raw = true, Tag = "pAliqEfetCBS" }),
-                C(0.25, "Valor Total Apurado - CBS", FmtMoeda(ic.VCBS), new Opt { Tag = "gCBS>vCBS" }),
+                C(0.25, "Valor Total Apurado - IBS", FmtMoeda(ic.VIBSTot), new Opt { Campo = DanfseCampo.ValorTotalIbs, Tag = "gIBS>vIBSTot" }),
+                C(0.25, "Alíquota - CBS", Pc(ic.PCBS), new Opt { Campo = DanfseCampo.AliquotaCbs, Raw = true, Tag = "pCBS" }),
+                C(0.25, "Alíquota Efetiva - CBS", Pc(ic.PAliqEfetCBS), new Opt { Campo = DanfseCampo.AliquotaEfetivaCbs, Raw = true, Tag = "pAliqEfetCBS" }),
+                C(0.25, "Valor Total Apurado - CBS", FmtMoeda(ic.VCBS), new Opt { Campo = DanfseCampo.ValorTotalCbs, Tag = "gCBS>vCBS" }),
             });
 
             // ── Valor Total da NFS-e (v2.0): título embutido + IBS/CBS no total ──
@@ -655,16 +747,16 @@ namespace GerarDanfse
             Brk(2 * RH);
             y = TituloRow(y, "VALOR TOTAL DA NFS-E", new[]
             {
-                C(0.25, "VALOR DA OPERAÇÃO / SERVIÇO", FmtMoeda(data.Totais.VServ), new Opt { Tag = "vServPrest>vServ" }),
-                C(0.25, "Desconto Incondicionado", FmtMoeda(data.Totais.DescIncond), new Opt { Tag = "valores>vDescIncond" }),
-                C(0.25, "Desconto Condicionado", FmtMoeda(data.Totais.DescCond), new Opt { Tag = "valores>vDescCond" }),
+                C(0.25, "VALOR DA OPERAÇÃO / SERVIÇO", FmtMoeda(data.Totais.VServ), new Opt { Campo = DanfseCampo.ValorServico, Tag = "vServPrest>vServ" }),
+                C(0.25, "Desconto Incondicionado", FmtMoeda(data.Totais.DescIncond), new Opt { Campo = DanfseCampo.DescontoIncondicionado, Tag = "valores>vDescIncond" }),
+                C(0.25, "Desconto Condicionado", FmtMoeda(data.Totais.DescCond), new Opt { Campo = DanfseCampo.DescontoCondicionado, Tag = "valores>vDescCond" }),
             });
             y = Row(y, RH, new[]
             {
-                C(0.25, "Total das Retenções (ISSQN / Federais)", FmtMoeda(data.Totais.TotalRet), new Opt { Tag = "valores>vTotalRet", Hl = hlRet && TemVal(data.Totais.TotalRet) }),
-                C(0.25, "VALOR LÍQUIDO DA NFS-e", FmtMoeda(data.Totais.VLiq), new Opt { ValBold = true, ValSize = 8, Tag = "valores>vLiq" }),
-                C(0.25, "Total do IBS/CBS", (ic.VIBSTot != "" || ic.VCBS != "") ? FmtMoeda(totIbsCbs) : "", new Opt { Tag = "vIBSTot + vCBS" }),
-                C(0.25, "VALOR LÍQUIDO DA NFS-e + IBS/CBS", FmtMoeda(ic.VTotNF), new Opt { Shaded = true, ValBold = true, ValSize = 8, Tag = "totCIBS>vTotNF" }),
+                C(0.25, "Total das Retenções (ISSQN / Federais)", FmtMoeda(data.Totais.TotalRet), new Opt { Campo = DanfseCampo.TotalRetencoes, Tag = "valores>vTotalRet", Hl = hlRet && TemVal(data.Totais.TotalRet) }),
+                C(0.25, "VALOR LÍQUIDO DA NFS-e", FmtMoeda(data.Totais.VLiq), new Opt { Campo = DanfseCampo.ValorLiquido, ValBold = true, ValSize = 8, Tag = "valores>vLiq" }),
+                C(0.25, "Total do IBS/CBS", (ic.VIBSTot != "" || ic.VCBS != "") ? FmtMoeda(totIbsCbs) : "", new Opt { Campo = DanfseCampo.TotalIbsCbs, Tag = "vIBSTot + vCBS" }),
+                C(0.25, "VALOR LÍQUIDO DA NFS-e + IBS/CBS", FmtMoeda(ic.VTotNF), new Opt { Campo = DanfseCampo.ValorLiquidoIbsCbs, Shaded = true, ValBold = true, ValSize = 8, Tag = "totCIBS>vTotNF" }),
             });
 
             // ── Informações Complementares (v2.0) ──
@@ -720,6 +812,64 @@ namespace GerarDanfse
             Brk(Cm(0.42) + infoH);
             y = Title(y, "Informações Complementares");
             y = audit ? InfoboxAudit(y, infoItems) : InfoboxNormal(y, infoItems);
+
+            // ── Listras das marcações: uma listra HORIZONTAL por divergência/atenção, empilhadas
+            //    no espaço em branco do rodapé (logo acima do canhoto/crédito) da última página.
+            //    Divergências primeiro (vermelho), depois atenções (amarelo). Mensagem longa
+            //    quebra em até 3 linhas. Se não couber abaixo do conteúdo, vai pra nova página. ──
+            if (marcas.Count > 0)
+            {
+                const double lsTxt = 7, lsLineH = 8.5, lsGap = 2, lsPadV = 3.5, lsCodW = 18;
+                double txtMaxW = W - lsCodW - 8;
+                List<string> WrapW(string s0, int maxLines)
+                {
+                    var outL = new List<string>(); var cur = "";
+                    foreach (var wd in Regex.Split(s0.Trim(), @"\s+"))
+                    {
+                        var test = cur == "" ? wd : cur + " " + wd;
+                        if (cur == "" || TW(test, lsTxt) <= txtMaxW) cur = test;
+                        else { outL.Add(cur); cur = wd; }
+                    }
+                    if (cur != "") outL.Add(cur);
+                    if (outL.Count > maxLines)
+                    {
+                        outL = outL.Take(maxLines).ToList();
+                        outL[maxLines - 1] = ClipW(outL[maxLines - 1] + " …", lsTxt, false, txtMaxW);
+                    }
+                    return outL;
+                }
+                var listras = marcas.Select(m =>
+                {
+                    var tit = m.Div ? "DIVERGÊNCIA: " : "ATENÇÃO: ";
+                    var ls = WrapW(tit + m.Msg, 3);
+                    return (M: m, Tit: tit, Ls: ls, H: ls.Count * lsLineH + 2 * lsPadV - 2);
+                }).ToList();
+                double total = listras.Sum(l => l.H) + (listras.Count - 1) * lsGap;
+                double yBase = Math.Max(yBottomLimit, mg + 48) + 2;   // acima do canhoto e do crédito
+                if (y - 6 - total < yBase) NovaPagina();
+                double yt = yBase + total;
+                foreach (var l in listras)
+                {
+                    var cor = l.M.Div ? DIV_COR : ATE_COR;
+                    FillRect(L, yt, W, l.H, l.M.Div ? DIV_FUNDO : ATE_FUNDO);
+                    FillRect(L, yt, lsCodW, l.H, cor);                               // tarja com o código
+                    gfx.DrawRectangle(new XPen(cor, 0.8), L, A4H - yt, W, l.H);
+                    var cw = TW(l.M.Cod, 7, true);
+                    T(l.M.Cod, L + (lsCodW - cw) / 2, yt - l.H / 2 - 2.5, 7, true, l.M.Div ? XColors.White : K);
+                    for (int i = 0; i < l.Ls.Count; i++)
+                    {
+                        double bx = L + lsCodW + 4, by = yt - lsPadV - 6 - i * lsLineH;
+                        var ln = l.Ls[i];
+                        if (i == 0 && ln.StartsWith(l.Tit))                          // título em negrito
+                        {
+                            T(l.Tit, bx, by, lsTxt, true, l.M.Div ? DIV_TXT : ATE_TXT);
+                            bx += TW(l.Tit, lsTxt, true); ln = ln.Substring(l.Tit.Length);
+                        }
+                        T(ln, bx, by, lsTxt, false, K);
+                    }
+                    yt -= l.H + lsGap;
+                }
+            }
 
             // ── CANHOTO (stub destacável no rodapé): DATA CIENTIFICAÇÃO | IDENTIFICAÇÃO E
             //    ASSINATURA | Nº NFS-e / CHAVE NFS-e. Fixo no fundo da página. Não desenhado

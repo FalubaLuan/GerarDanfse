@@ -81,6 +81,38 @@ byte[] pdf = DanfseGenerator.Gerar(xml, deps);
 | `isSubstituida` | Exibe a marca d'água **SUBSTITUÍDA** |
 | `Auditoria` | Exibe a tag XML correspondente a cada campo |
 | `DestacarRet` | Destaca os campos de retenção em amarelo |
+| `Divergencias` | Faixas **vermelhas** com a mensagem e campos marcados em vermelho |
+| `Atencoes` | Faixas **amarelas** com a mensagem e campos marcados em amarelo |
+
+---
+
+### Divergências e atenções
+
+Para conferência, é possível informar divergências e pontos de atenção. Cada um vira uma
+listra horizontal com a mensagem, empilhada no espaço em branco do rodapé (acima do canhoto)
+da última página, e os campos informados recebem fundo e borda da mesma cor, com um selo
+(`D1`, `D2`… / `A1`, `A2`…) que liga o campo à listra. Mensagens longas quebram em até 3 linhas.
+
+```csharp
+var deps = new DanfseDeps
+{
+    Divergencias =
+    {
+        new DanfseMarcacao("Valor líquido difere do pedido (esperado R$ 980,00)",
+                           DanfseCampo.ValorLiquido, DanfseCampo.ValorServico),
+    },
+    Atencoes =
+    {
+        new DanfseMarcacao("Alíquota de ISS acima da média", DanfseCampo.AliquotaIssqn),
+        new DanfseMarcacao("Conferir contrato"), // só a listra, sem campo marcado
+    },
+};
+```
+
+- Os campos disponíveis estão no enum `DanfseCampo`.
+- Um campo com divergência e atenção ao mesmo tempo fica vermelho e exibe os dois selos.
+- Se o bloco do campo estiver suprimido (ex.: *INTERMEDIÁRIO NÃO IDENTIFICADO*), a linha do bloco é destacada.
+- `InformacoesComplementares` marca o quadro inteiro.
 
 ---
 

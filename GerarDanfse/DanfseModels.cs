@@ -230,6 +230,19 @@ namespace GerarDanfse
 
         /// <summary>Nota substituída por outra (NT-008): exibe a marca d'água SUBSTITUÍDA. Ignorado se <see cref="isCancelada"/> também for true.</summary>
         public bool isSubstituida { get; set; } = false;
+
+        /// <summary>
+        /// Divergências: listra VERMELHA no rodapé com a mensagem e os campos informados
+        /// destacados em vermelho, com selo D1, D2…
+        /// </summary>
+        public List<DanfseMarcacao> Divergencias { get; set; } = new List<DanfseMarcacao>();
+
+        /// <summary>
+        /// Atenções: listra AMARELA no rodapé com a mensagem e os campos informados
+        /// destacados em amarelo, com selo A1, A2…
+        /// </summary>
+        public List<DanfseMarcacao> Atencoes { get; set; } = new List<DanfseMarcacao>();
+
         private static byte[] GetAsset(string assetPath)
         {
             var assembly = Assembly.GetExecutingAssembly();
